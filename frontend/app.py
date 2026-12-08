@@ -3,7 +3,7 @@ import uuid
 import requests
 import streamlit as st
 
-API_URL = os.getenv("API_URL", "http://localhost:8000")
+API_URL = os.getenv("API_URL", "https://end-to-end-rag-bot-backend.onrender.com/")
 
 st.set_page_config(page_title="RAG Production Bot", page_icon="🤖", layout="wide")
 st.title("🤖 Production RAG Assistant")
