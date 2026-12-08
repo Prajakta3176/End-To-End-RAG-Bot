@@ -3,7 +3,7 @@ import uuid
 import requests
 import streamlit as st
 
-API_URL = os.getenv("API_URL", "https://end-to-end-rag-bot-backend.onrender.com/")
+API_URL = os.getenv("API_URL", "https://end-to-end-rag-bot-backend.onrender.com")
 
 st.set_page_config(page_title="RAG Production Bot", page_icon="🤖", layout="wide")
 st.title("🤖 Production RAG Assistant")
@@ -23,18 +23,25 @@ with st.sidebar:
 
     if uploaded_file and st.button("Ingest File", type="primary", use_container_width=True):
         with st.spinner(f"Ingesting {uploaded_file.name}..."):
-            files = {"file": (uploaded_file.name, uploaded_file.getvalue())}
-            res = requests.post(f"{API_URL}/documents/upload", files=files, timeout=120)
-        if res.status_code == 200:
-            data = res.json()
-            st.success(f"Uploaded! ({data.get('chunks_created', 0)} chunks)")
-        else:
-            st.error(res.json().get("detail", "Upload failed"))
+            try:
+                files = {"file": (uploaded_file.name, uploaded_file.getvalue())}
+                res = requests.post(f"{API_URL}/documents/upload", files=files, timeout=120)
+                if res.status_code == 200:
+                    data = res.json()
+                    st.success(f"Uploaded! ({data.get('chunks_created', 0)} chunks)")
+                else:
+                    try:
+                        err = res.json().get("detail", "Upload failed")
+                    except Exception:
+                        err = f"Upload failed ({res.status_code}): {res.text[:300]}"
+                    st.error(err)
+            except requests.exceptions.RequestException as e:
+                st.error(f"Could not reach backend ({API_URL}): {e}")
 
     st.divider()
     st.subheader("📚 Indexed Documents")
     try:
-        docs_res = requests.get(f"{API_URL}/documents", timeout=10)
+        docs_res = requests.get(f"{API_URL}/documents", timeout=15)
         docs = docs_res.json().get("documents", []) if docs_res.status_code == 200 else []
     except Exception:
         docs = []
@@ -46,7 +53,10 @@ with st.sidebar:
             col1, col2 = st.columns([4, 1])
             col1.write(f"📄 {doc['filename']}")
             if col2.button("🗑️", key=doc["doc_id"]):
-                requests.delete(f"{API_URL}/documents/{doc['doc_id']}", timeout=10)
+                try:
+                    requests.delete(f"{API_URL}/documents/{doc['doc_id']}", timeout=15)
+                except Exception as e:
+                    st.error(f"Delete failed: {e}")
                 st.rerun()
 
 # --- Main Area: Chat Interface ---
@@ -66,25 +76,28 @@ if prompt := st.chat_input("Ask a question about your documents..."):
 
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
-            res = requests.post(
-                f"{API_URL}/chat",
-                json={"query": prompt, "session_id": st.session_state.session_id, "stream": False},
-                timeout=60,
-            )
-            if res.status_code == 200:
-                data = res.json()
-                answer = data["answer"]
-                sources = data.get("sources", [])
-                st.markdown(answer)
-                if sources:
-                    with st.expander("📌 Sources"):
-                        for s in sources:
-                            loc = f"Page {s['page']}" if s.get("page") else (f"Sheet: {s['sheet_name']}" if s.get("sheet_name") else "")
-                            st.write(f"- **{s['filename']}** {loc} (score: `{s['score']}`)")
-                st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
-            else:
-                try:
-                    err = res.json().get("detail", "Error generating response")
-                except Exception:
-                    err = f"Server error ({res.status_code}): {res.text}"
-                st.error(err)
+            try:
+                res = requests.post(
+                    f"{API_URL}/chat",
+                    json={"query": prompt, "session_id": st.session_state.session_id, "stream": False},
+                    timeout=90,
+                )
+                if res.status_code == 200:
+                    data = res.json()
+                    answer = data["answer"]
+                    sources = data.get("sources", [])
+                    st.markdown(answer)
+                    if sources:
+                        with st.expander("📌 Sources"):
+                            for s in sources:
+                                loc = f"Page {s['page']}" if s.get("page") else (f"Sheet: {s['sheet_name']}" if s.get("sheet_name") else "")
+                                st.write(f"- **{s['filename']}** {loc} (score: `{s['score']}`)")
+                    st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
+                else:
+                    try:
+                        err = res.json().get("detail", "Error generating response")
+                    except Exception:
+                        err = f"Server error ({res.status_code}): {res.text[:300]}"
+                    st.error(err)
+            except requests.exceptions.RequestException as e:
+                st.error(f"Could not reach backend ({API_URL}): {e}")
